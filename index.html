@@ -1,1 +1,1569 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11142b">
+  <title>Rooftop Courier</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #11142b;
+      color: #f7f3ff;
+    }
 
+    * { box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+
+    body { min-height: 100%; }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game" aria-label="Rooftop Courier platform game"></canvas>
+  <p class="sr-only">Jump with Space or Arrow Up, press again in the air for a double jump. Hold Shift or Arrow Down to slide on a roof; use E or Arrow Down in the air to toss cargo.</p>
+  <script>
+    (() => {
+      "use strict";
+
+      const canvas = document.querySelector("#game");
+      const ctx = canvas.getContext("2d");
+      const TAU = Math.PI * 2;
+      const CONFIG = {
+        physics: {
+          fixedStep: 1 / 120,
+          gravity: 1800,
+          jumpSpeed: 680,
+          baseSpeed: 245,
+          maxSpeed: 410,
+          speedGainDistance: 190,
+          maxFrameDelta: 0.05,
+          playerWidth: 34,
+          playerHeight: 52,
+          packageLimit: 3,
+          coyoteTime: 0.1,
+          hardLandingVelocity: 690,
+          parcelSize: 19,
+          windSpeedThreshold: 300
+        },
+        spawn: {
+          expressChance: 0.1,
+          obstacleBase: 0.18,
+          obstacleDensityCap: 0.52,
+          obstacleDensityPerPixel: 1 / 22000,
+          doubleObstacleDistance: 1800,
+          doubleObstacleChance: 0.32,
+          antennaChance: 0.72,
+          tankChance: 0.18,
+          pigeonChance: 0.36,
+          windowLitChance: 0.72,
+          deliveryPadChance: 0.34,
+          crateChance: 0.2,
+          parallaxTankChance: 0.36,
+          pigeonDirectionChance: 0.5
+        },
+        scoring: {
+          distancePointsPerPixel: 0.02,
+          fullCargoMultiplier: 2,
+          metersPerWorldUnit: 100
+        },
+        world: {
+          minBuildingWidth: 190,
+          maxBuildingWidth: 340,
+          minGap: 48,
+          maxGap: 108,
+          maxElevation: 112,
+          obstacleMinWidth: 220
+        },
+        storageKey: "rooftop-courier-records",
+        colors: {
+          skyTop: "#10142f", skyMid: "#34365f", skyDusk: "#b05c78", skyHorizon: "#f5a46f",
+          moonGlow: "rgba(255, 227, 181, 0.62)", moon: "#ffe6c0", star: "#fff4d7",
+          skylineA: "#242744", skylineB: "#1d213d", skylineC: "#2b2e49", skylineD: "#252943",
+          distantWindows: "rgba(246, 190, 149, 0.2)", nearWindows: "rgba(255, 206, 154, 0.3)",
+          waterTower: "#181c34", wallA: "#262942", wallB: "#31344e", wallC: "#1c2038",
+          roof: "#54566f", roofEdge: "#88839a", buildingWindows: "rgba(255, 210, 157, 0.28)",
+          deliveryGreen: "#64f0d0", deliveryGreenBright: "#5bf2cf", deliveryGold: "#ffe177",
+          deliveryGoldBright: "#ffd65f", delivered: "rgba(125, 255, 220, 0.45)",
+          deliveryGreenSoft: "rgba(123, 255, 227, 0.35)", deliveryGoldSoft: "rgba(255, 231, 125, 0.48)",
+          textLight: "#fff4e5", textBright: "#fff2dc", textMuted: "#b9c9e7",
+          textBody: "#c8d0e7", mint: "#70f2d2", mintBright: "#71f4d2",
+          cargo: "#efbd75", cargoEmpty: "rgba(239, 189, 117, 0.22)",
+          panel: "rgba(19, 22, 43, 0.68)", overlay: "rgba(13, 16, 34, 0.56)",
+          panelSolid: "rgba(24, 27, 51, 0.94)", panelBorder: "rgba(147, 220, 222, 0.34)",
+          parcel: "#e8b779", parcelLine: "#a85d55", shadow: "rgba(0, 0, 0, 0.3)",
+          runnerBag: "#e36f67", runnerBagTrim: "#ffad6e", runnerPackageA: "#f5d296",
+          runnerPackageB: "#d9b274", runnerPackageLine: "#a95f5c", runnerOutline: "#20233b",
+          runnerClothes: "#58d4c2", runnerStumble: "#f6a05f", runnerSkin: "#ffd19b",
+          runnerEye: "#392b4c", packageLoss: "#ffd273", dust: "#d5bba1",
+          confetti: "#ffe37d", pigeon: "#a9a9b5", pigeonHead: "#d1cbd0",
+          pigeonWing: "#d9d4db", pigeonDust: "#e1d9cb",
+          obstaclePipe: "#555d72", obstaclePipeTop: "#9095a5", obstacleDish: "#bac6d3",
+          obstacleDishEdge: "#b1bac8", obstacleDishLine: "#737f94",
+          obstacleAc: "#707889", obstacleVent: "#596477", obstacleHighlight: "#9ca4b3",
+          obstacleLine: "#3f475b", obstacleAcBase: "#3c465d",
+          antenna: "#959bad", antennaRed: "#ff625f", antennaDarkRed: "#813d56",
+          tank: "#363d54", tankTop: "#6f7789", crateGlow: "#ffc86d",
+          crate: "#d99048", crateMark: "#ffe0a2",
+          hudComboIdle: "#a8abc1", expressLabel: "#fff2bc",
+          popupOutline: "rgba(18, 20, 38, 0.8)", windRgb: "218, 232, 255"
+        }
+      };
+      const { fixedStep: FIXED_STEP, gravity: GRAVITY, jumpSpeed: JUMP_SPEED,
+        baseSpeed: RUN_SPEED, maxSpeed: MAX_SPEED, playerWidth: PLAYER_WIDTH,
+        playerHeight: PLAYER_HEIGHT, packageLimit: PACKAGE_LIMIT,
+        coyoteTime: COYOTE_TIME } = CONFIG.physics;
+      const keys = new Set();
+      const pools = { buildings: [], obstacles: [], particles: [] };
+      const state = {
+        mode: "START",
+        width: 0,
+        height: 0,
+        groundY: 0,
+        buildings: [],
+        packages: [],
+        player: null,
+        score: 0,
+        combo: 0,
+        deliveries: 0,
+        records: { bestScore: 0, longestDistance: 0, totalDeliveries: 0 },
+        distance: 0,
+        speed: RUN_SPEED,
+        accumulator: 0,
+        previousTime: 0,
+        time: 0,
+        stars: [],
+        parallax: [[], [], []],
+        particles: [],
+        popups: [],
+        shake: 0,
+        shakeDirection: 1,
+        muted: false,
+        audioContext: null,
+        audioUnavailable: false
+      };
+
+      const random = (min, max) => min + Math.random() * (max - min);
+      const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+      class Building {
+        constructor(x, width, elevation, hasPad, hasCrate) {
+          this.obstacles = [];
+          this.props = [];
+          this.pigeons = [];
+          this.windows = [];
+          this.reset(x, width, elevation, hasPad, hasCrate);
+        }
+
+        reset(x, width, elevation, hasPad, hasCrate) {
+          for (const obstacle of this.obstacles) recycleObstacle(obstacle);
+          this.obstacles.length = 0;
+          this.props.length = 0;
+          this.pigeons.length = 0;
+          this.x = x;
+          this.width = width;
+          this.elevation = elevation;
+          this.hasPad = hasPad;
+          this.express = hasPad && Math.random() < CONFIG.spawn.expressChance;
+          this.hasCrate = hasCrate;
+          this.padDelivered = false;
+          this.crateCollected = false;
+          this.windows.length = 0;
+          const windowCount = Math.floor(width / 34);
+          for (let i = 0; i < windowCount; i++) {
+            this.windows.push(Math.random() < CONFIG.spawn.windowLitChance);
+          }
+          const density = Math.min(
+            CONFIG.spawn.obstacleDensityCap,
+            CONFIG.spawn.obstacleBase + state.distance * CONFIG.spawn.obstacleDensityPerPixel
+          );
+          if (width > CONFIG.world.obstacleMinWidth && Math.random() < density) {
+            const count = state.distance > CONFIG.spawn.doubleObstacleDistance &&
+              Math.random() < CONFIG.spawn.doubleObstacleChance ? 2 : 1;
+            for (let i = 0; i < count; i++) {
+              const types = ["ac", "vent", "dish", "pipe"];
+              const type = types[Math.floor(Math.random() * types.length)];
+              this.obstacles.push(acquireObstacle({
+                type,
+                x: random(0.3, 0.84) * width,
+                width: type === "pipe" ? random(30, 45) : random(25, 38),
+                height: type === "pipe" ? 41 : type === "dish" ? 28 : random(18, 27),
+                hit: false
+              }));
+            }
+          }
+
+          if (Math.random() < CONFIG.spawn.antennaChance) this.props.push({ type: "antenna", x: random(0.12, 0.88) * width });
+          if (Math.random() < CONFIG.spawn.tankChance) this.props.push({ type: "tank", x: random(0.12, 0.88) * width });
+          if (Math.random() < CONFIG.spawn.pigeonChance) {
+            this.pigeons.push({
+              x: random(0.2, 0.8) * width,
+              scattered: false,
+              fly: 0,
+              direction: Math.random() < CONFIG.spawn.pigeonDirectionChance ? -1 : 1
+            });
+          }
+          return this;
+        }
+
+        get top() {
+          return state.groundY - this.elevation;
+        }
+      }
+
+      class Parcel {
+        constructor(x, y, vx, vy) {
+          this.x = x;
+          this.y = y;
+          this.vx = vx;
+          this.vy = vy;
+          this.size = CONFIG.physics.parcelSize;
+          this.rotation = random(-0.2, 0.2);
+          this.spin = random(-3, 3);
+          this.alive = true;
+        }
+      }
+
+      class Particle {
+        constructor(x, y, color, options = {}) {
+          this.reset(x, y, color, options);
+        }
+
+        reset(x, y, color, options = {}) {
+          this.x = x;
+          this.y = y;
+          this.vx = random(options.minVx ?? -100, options.maxVx ?? 100);
+          this.vy = random(options.minVy ?? -180, options.maxVy ?? 10);
+          this.life = random(options.minLife ?? 0.25, options.maxLife ?? 0.55);
+          this.maxLife = this.life;
+          this.size = random(options.minSize ?? 2, options.maxSize ?? 5);
+          this.color = color;
+          this.gravity = options.gravity ?? 500;
+          return this;
+        }
+      }
+
+      function acquireObstacle(values) {
+        const obstacle = pools.obstacles.pop() || {};
+        Object.assign(obstacle, values);
+        return obstacle;
+      }
+
+      function recycleObstacle(obstacle) {
+        pools.obstacles.push(obstacle);
+      }
+
+      function acquireBuilding(x, width, elevation, hasPad, hasCrate) {
+        const building = pools.buildings.pop();
+        return building
+          ? building.reset(x, width, elevation, hasPad, hasCrate)
+          : new Building(x, width, elevation, hasPad, hasCrate);
+      }
+
+      function recycleBuilding(building) {
+        for (const obstacle of building.obstacles) recycleObstacle(obstacle);
+        building.obstacles.length = 0;
+        pools.buildings.push(building);
+      }
+
+      function acquireParticle(x, y, color, options) {
+        const particle = pools.particles.pop();
+        return particle
+          ? particle.reset(x, y, color, options)
+          : new Particle(x, y, color, options);
+      }
+
+      function loadRecords() {
+        const defaults = { bestScore: 0, longestDistance: 0, totalDeliveries: 0 };
+        try {
+          const saved = localStorage.getItem(CONFIG.storageKey);
+          if (!saved) return defaults;
+          const parsed = JSON.parse(saved);
+          return {
+            bestScore: Number.isFinite(parsed.bestScore) ? Math.max(0, parsed.bestScore) : 0,
+            longestDistance: Number.isFinite(parsed.longestDistance) ? Math.max(0, parsed.longestDistance) : 0,
+            totalDeliveries: Number.isFinite(parsed.totalDeliveries) ? Math.max(0, parsed.totalDeliveries) : 0
+          };
+        } catch (error) {
+          console.warn("Unable to load Rooftop Courier records from local storage.", error);
+          return defaults;
+        }
+      }
+
+      state.records = loadRecords();
+
+      function makePlayer() {
+        const x = Math.min(180, state.width * 0.23);
+        return {
+          x,
+          y: state.groundY - PLAYER_HEIGHT,
+          vy: 0,
+          grounded: true,
+          platform: state.buildings[0],
+          coyote: 0,
+          jumpHeld: false,
+          rollHeld: false,
+          rollTimer: 0,
+          slide: false,
+          jumps: 0,
+          stumble: 0,
+          invulnerable: 0,
+          animation: 0,
+          squashX: 1,
+          squashY: 1,
+          vaultCooldown: 0,
+          cargo: 3,
+          bob: 0
+        };
+      }
+
+      function resize() {
+        const oldGroundY = state.groundY;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        state.width = window.innerWidth;
+        state.height = window.innerHeight;
+        state.groundY = Math.round(state.height * 0.79);
+        canvas.width = Math.round(state.width * dpr);
+        canvas.height = Math.round(state.height * dpr);
+        canvas.style.width = `${state.width}px`;
+        canvas.style.height = `${state.height}px`;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        if (state.buildings.length && state.player) {
+          const shift = state.groundY - oldGroundY;
+          state.player.y += shift;
+          for (const parcel of state.packages) parcel.y += shift;
+        }
+        makeScenery();
+        if (state.mode === "START") resetGame();
+      }
+
+      function makeScenery() {
+        state.stars = Array.from({ length: Math.ceil(state.width / 18) }, () => ({
+          x: Math.random() * state.width,
+          y: Math.random() * state.height * 0.58,
+          radius: random(0.5, 1.7),
+          phase: random(0, TAU)
+        }));
+        state.parallax = [0, 1, 2].map(layer => {
+          const buildings = [];
+          let x = -20;
+          while (x < state.width + 100) {
+            const width = random(layer === 2 ? 80 : 34, layer === 2 ? 145 : 96);
+            buildings.push({
+              x,
+              width,
+              height: random(state.height * (layer === 0 ? 0.08 : 0.12), state.height * (layer === 0 ? 0.22 : 0.32)),
+              phase: random(0, TAU),
+              tank: layer === 2 && Math.random() < CONFIG.spawn.parallaxTankChance
+            });
+            x += width + random(4, 18);
+          }
+          return buildings;
+        });
+      }
+
+      function nextBuilding(previous) {
+        const width = random(CONFIG.world.minBuildingWidth, CONFIG.world.maxBuildingWidth);
+        const gap = random(CONFIG.world.minGap, CONFIG.world.maxGap);
+        const elevation = clamp(previous.elevation + random(-34, 38), 0, CONFIG.world.maxElevation);
+
+        // Keep the gap below the shortest jump range across the allowed height change.
+        const rise = Math.max(0, elevation - previous.elevation);
+        const discriminant = JUMP_SPEED * JUMP_SPEED - 2 * GRAVITY * rise;
+        const landingTime = (JUMP_SPEED + Math.sqrt(Math.max(0, discriminant))) / GRAVITY;
+        const reachableGap = Math.max(PLAYER_WIDTH + 12, state.speed * landingTime - PLAYER_WIDTH - 18);
+        const safeGap = Math.min(gap, reachableGap);
+        return acquireBuilding(
+          previous.x + previous.width + safeGap,
+          width,
+          elevation,
+          Math.random() < CONFIG.spawn.deliveryPadChance,
+          Math.random() < CONFIG.spawn.crateChance
+        );
+      }
+
+      function resetGame() {
+        for (const building of state.buildings) recycleBuilding(building);
+        for (const particle of state.particles) pools.particles.push(particle);
+        state.mode = "START";
+        state.score = 0;
+        state.combo = 0;
+        state.deliveries = 0;
+        state.distance = 0;
+        state.speed = RUN_SPEED;
+        state.packages = [];
+        state.particles = [];
+        state.popups = [];
+        state.accumulator = 0;
+        state.shake = 0;
+        state.buildings = [
+          acquireBuilding(-40, Math.max(state.width * 1.3, 480), 0, false, false)
+        ];
+        while (state.buildings[state.buildings.length - 1].x < state.width + 260) {
+          state.buildings.push(nextBuilding(state.buildings[state.buildings.length - 1]));
+        }
+        state.player = makePlayer();
+      }
+
+      function startGame() {
+        if (state.mode === "START") state.mode = "PLAYING";
+      }
+
+      function restartGame() {
+        resetGame();
+        state.mode = "PLAYING";
+      }
+
+      function finishGame() {
+        if (state.mode === "GAME_OVER") return;
+        state.mode = "GAME_OVER";
+        const score = Math.floor(state.score);
+        const distance = Math.floor(state.distance / CONFIG.scoring.metersPerWorldUnit);
+        state.records.bestScore = Math.max(state.records.bestScore, score);
+        state.records.longestDistance = Math.max(state.records.longestDistance, distance);
+        state.records.totalDeliveries += state.deliveries;
+        try {
+          localStorage.setItem(CONFIG.storageKey, JSON.stringify(state.records));
+        } catch (error) {
+          console.warn("Unable to save Rooftop Courier records to local storage.", error);
+        }
+      }
+
+      function overlaps(a, b) {
+        return a.x < b.x + b.width &&
+          a.x + a.width > b.x &&
+          a.y < b.y + b.height &&
+          a.y + a.height > b.y;
+      }
+
+      function jump() {
+        const player = state.player;
+        if (state.mode !== "PLAYING") return;
+        if (player.grounded || player.coyote > 0 || player.jumps < 2) {
+          const wasGrounded = player.grounded || player.coyote > 0;
+          player.vy = -JUMP_SPEED;
+          player.grounded = false;
+          player.coyote = 0;
+          player.platform = null;
+          player.jumpHeld = true;
+          player.jumps = wasGrounded ? 1 : player.jumps + 1;
+          player.squashX = 0.82;
+          player.squashY = 1.2;
+          if (wasGrounded) emitParticles(player.x + 12, player.y + PLAYER_HEIGHT, CONFIG.colors.dust, 7);
+          playSound(wasGrounded ? "jump" : "doubleJump");
+        }
+      }
+
+      function emitParticles(x, y, color, count, options = {}) {
+        for (let i = 0; i < count; i++) state.particles.push(acquireParticle(x, y, color, options));
+      }
+
+      function getPlayerBox(player) {
+        const height = player.grounded && player.slide ? PLAYER_HEIGHT * 0.5 : PLAYER_HEIGHT;
+        return {
+          x: player.x + 3,
+          y: player.y + PLAYER_HEIGHT - height,
+          width: PLAYER_WIDTH - 5,
+          height
+        };
+      }
+
+      function dropParcel() {
+        const player = state.player;
+        if (state.mode !== "PLAYING" || player.cargo <= 0) return;
+        const stackOffset = player.cargo * 5;
+        state.packages.push(new Parcel(
+          player.x + PLAYER_WIDTH - 2,
+          player.y + 13 - stackOffset,
+          state.speed + 420,
+          65
+        ));
+        player.cargo--;
+        playSound("drop");
+        addPopup(player.x + PLAYER_WIDTH, player.y + 4, "CARGO OUT", CONFIG.colors.textMuted);
+      }
+
+      function update(dt) {
+        if (state.mode === "PAUSED") return;
+        state.time += dt;
+        if (state.mode !== "PLAYING") return;
+        for (let layer = 0; layer < state.parallax.length; layer++) {
+          const buildings = state.parallax[layer];
+          const factor = [0.1, 0.25, 0.5][layer];
+          for (const building of buildings) building.x -= state.speed * factor * dt;
+          while (buildings.length && buildings[0].x + buildings[0].width < 0) {
+            const recycled = buildings.shift();
+            const right = buildings.length ? buildings[buildings.length - 1].x + buildings[buildings.length - 1].width : state.width;
+            const width = random(layer === 2 ? 80 : 34, layer === 2 ? 145 : 96);
+            Object.assign(recycled, {
+              x: Math.max(right + random(4, 18), state.width),
+              width,
+              height: random(state.height * (layer === 0 ? 0.08 : 0.12), state.height * (layer === 0 ? 0.22 : 0.32)),
+              phase: random(0, TAU),
+              tank: layer === 2 && Math.random() < CONFIG.spawn.parallaxTankChance
+            });
+            buildings.push(recycled);
+          }
+        }
+        const player = state.player;
+        const wasGrounded = player.grounded;
+        const previousBottom = player.y + PLAYER_HEIGHT;
+        state.speed = Math.min(MAX_SPEED, RUN_SPEED + state.distance / CONFIG.physics.speedGainDistance);
+        state.distance += state.speed * dt;
+        const passiveMultiplier = player.cargo === PACKAGE_LIMIT
+          ? CONFIG.scoring.fullCargoMultiplier
+          : 1;
+        state.score += state.speed * dt * CONFIG.scoring.distancePointsPerPixel * passiveMultiplier;
+
+        for (const building of state.buildings) building.x -= state.speed * dt;
+        const last = state.buildings[state.buildings.length - 1];
+        if (last.x + last.width < state.width + 300) {
+          state.buildings.push(nextBuilding(last));
+        }
+        while (state.buildings.length && state.buildings[0].x + state.buildings[0].width <= -160) {
+          recycleBuilding(state.buildings.shift());
+        }
+
+        if (player.grounded) {
+          const stillOnRoof = player.platform &&
+            player.x + PLAYER_WIDTH > player.platform.x &&
+            player.x < player.platform.x + player.platform.width;
+          if (stillOnRoof) {
+            player.y = player.platform.top - PLAYER_HEIGHT;
+            player.vy = 0;
+          } else {
+            player.grounded = false;
+            player.platform = null;
+            player.coyote = COYOTE_TIME;
+          }
+        } else {
+          player.coyote = Math.max(0, player.coyote - dt);
+          player.vy += GRAVITY * dt;
+          player.y += player.vy * dt;
+        }
+
+        const wasSliding = player.slide;
+        player.slide = player.grounded && (keys.has("ArrowDown") || keys.has("ShiftLeft") || keys.has("ShiftRight"));
+        if (player.slide && !wasSliding) playSound("slide");
+        if (player.rollHeld) player.rollTimer = 0.1;
+        else if (player.rollTimer > 0) player.rollTimer = Math.max(0, player.rollTimer - dt);
+        player.bob = Math.sin(state.time * 8) * (player.grounded ? 1.5 : Math.min(4, Math.abs(player.vy) / 210));
+        player.animation += dt * (player.grounded ? state.speed / 20 : 6);
+        player.stumble = Math.max(0, player.stumble - dt);
+        player.invulnerable = Math.max(0, player.invulnerable - dt);
+        player.vaultCooldown = Math.max(0, player.vaultCooldown - dt);
+        player.squashX += (1 - player.squashX) * Math.min(1, dt * 10);
+        player.squashY += (1 - player.squashY) * Math.min(1, dt * 10);
+
+        if (!player.grounded && player.vy >= 0) {
+          for (const building of state.buildings) {
+            const roof = building.top;
+            const sideDistance = building.x - (player.x + PLAYER_WIDTH);
+            const bottom = player.y + PLAYER_HEIGHT;
+            if (sideDistance >= -3 && sideDistance < 9 &&
+                player.y < roof && bottom > roof &&
+                player.platform !== building && player.vaultCooldown <= 0) {
+              player.y = roof - PLAYER_HEIGHT;
+              player.vy = -390;
+              player.jumps = Math.min(player.jumps, 1);
+              player.vaultCooldown = 0.38;
+              player.squashX = 0.78;
+              player.squashY = 1.24;
+              emitParticles(player.x + PLAYER_WIDTH, roof, CONFIG.colors.dust, 5);
+              break;
+            }
+          }
+        }
+
+        if (!player.grounded && player.vy >= 0) {
+          for (const building of state.buildings) {
+            const roof = building.top;
+            const horizontal = player.x + PLAYER_WIDTH > building.x &&
+              player.x < building.x + building.width;
+            if (horizontal && previousBottom <= roof && player.y + PLAYER_HEIGHT >= roof) {
+              const hardLanding = player.vy > CONFIG.physics.hardLandingVelocity;
+              player.y = roof - PLAYER_HEIGHT;
+              player.vy = 0;
+              player.grounded = true;
+              player.platform = building;
+              player.coyote = 0;
+              player.jumps = 0;
+              player.slide = false;
+              player.squashX = 1.2;
+              player.squashY = 0.78;
+              emitParticles(player.x + 12, roof, CONFIG.colors.dust, 6);
+              if (hardLanding && player.rollTimer <= 0 && player.cargo > 0) {
+                player.cargo--;
+                state.shake = 0.3;
+                state.shakeDirection = 1;
+                state.packages.push(new Parcel(player.x + 8, roof - 27, state.speed + 45, -160));
+                addPopup(player.x + 8, roof - 45, "CARGO LOST!", CONFIG.colors.packageLoss);
+                playSound("stumble");
+              }
+              break;
+            }
+          }
+        }
+
+        for (const building of state.buildings) {
+          for (const obstacle of building.obstacles) {
+            if (obstacle.hit) continue;
+            const hazard = getObstacleGeometry(building, obstacle);
+            if (!overlaps(getPlayerBox(player), hazard)) continue;
+            obstacle.hit = true;
+            if (player.invulnerable > 0) continue;
+            if (player.cargo <= 0) {
+              finishGame();
+              break;
+            }
+            player.cargo--;
+            player.stumble = 0.42;
+            player.invulnerable = 0.75;
+            state.shake = 0.28;
+            state.shakeDirection = -1;
+            emitParticles(player.x + PLAYER_WIDTH, player.y + PLAYER_HEIGHT - 8, CONFIG.colors.packageLoss, 10, {
+              minVx: -50, maxVx: 150, minVy: -160, maxVy: 30, gravity: 700
+            });
+            state.packages.push(new Parcel(player.x + 15, player.y + 14, state.speed + 75, -100));
+            addPopup(player.x + 3, player.y - 14, "CARGO LOST!", CONFIG.colors.packageLoss);
+            playSound("stumble");
+          }
+          if (state.mode === "GAME_OVER") break;
+          if (building.hasCrate && !building.crateCollected) {
+            const crate = { x: building.x + building.width * 0.65, y: building.top - 28, width: 25, height: 25 };
+            const runner = getPlayerBox(player);
+            if (player.grounded && player.platform === building && overlaps(runner, crate)) {
+              building.crateCollected = true;
+              player.cargo = Math.min(PACKAGE_LIMIT, player.cargo + 1);
+              state.score += 25;
+              addPopup(crate.x, crate.y - 6, "+25 RESUPPLY", CONFIG.colors.cargo);
+            }
+          }
+          if (state.mode === "GAME_OVER") return;
+        }
+
+        for (const parcel of state.packages) {
+          if (!parcel.alive) continue;
+          parcel.vy += GRAVITY * dt;
+          parcel.x += (parcel.vx - state.speed) * dt;
+          parcel.y += parcel.vy * dt;
+          parcel.rotation += parcel.spin * dt;
+          const parcelBox = { x: parcel.x, y: parcel.y, width: parcel.size, height: parcel.size };
+
+          for (const building of state.buildings) {
+            if (!building.hasPad || building.padDelivered) continue;
+            const pad = getPadGeometry(building);
+            if (overlaps(parcelBox, pad)) {
+              building.padDelivered = true;
+              parcel.alive = false;
+              state.combo++;
+              state.deliveries++;
+              const points = (building.express ? 200 : 100) * Math.min(state.combo, 3);
+              state.score += points;
+              emitParticles(pad.x + pad.width / 2, pad.y, building.express ? CONFIG.colors.confetti : CONFIG.colors.mintBright, 16, {
+                minVx: -120, maxVx: 120, minVy: -220, maxVy: -30, gravity: 350,
+                minLife: 0.35, maxLife: 0.8, minSize: 2, maxSize: 6
+              });
+              addPopup(pad.x + pad.width / 2, pad.y - 8, `+${points}`, building.express ? CONFIG.colors.confetti : CONFIG.colors.mintBright);
+              if (state.combo >= 2) addPopup(pad.x + pad.width / 2, pad.y - 34, `COMBO x${Math.min(state.combo, 3)}!`, CONFIG.colors.mintBright);
+              playSound("delivery");
+              break;
+            }
+          }
+          if (parcel.alive && parcel.y > state.height + 80) {
+            parcel.alive = false;
+            state.combo = 0;
+          }
+          if (parcel.alive && parcel.x > state.width + 100) {
+            parcel.alive = false;
+            state.combo = 0;
+          }
+        }
+        state.packages = state.packages.filter(parcel => parcel.alive && parcel.x < state.width + 100);
+
+        for (const building of state.buildings) {
+          for (const pigeon of building.pigeons) {
+            const worldX = building.x + pigeon.x;
+            if (!pigeon.scattered && Math.abs(worldX - player.x) < 82) {
+              pigeon.scattered = true;
+              pigeon.fly = 1.2;
+              pigeon.direction = worldX > player.x ? 1 : -1;
+              emitParticles(worldX, building.top - 4, CONFIG.colors.pigeonDust, 4, {
+                minVx: -65, maxVx: 65, minVy: -90, maxVy: -25
+              });
+            }
+            if (pigeon.fly > 0) pigeon.fly = Math.max(0, pigeon.fly - dt);
+          }
+        }
+
+        for (let i = state.particles.length - 1; i >= 0; i--) {
+          const particle = state.particles[i];
+          particle.life -= dt;
+          particle.vy += particle.gravity * dt;
+          particle.x += (particle.vx - state.speed) * dt;
+          particle.y += particle.vy * dt;
+          if (particle.life <= 0) {
+            pools.particles.push(particle);
+            state.particles[i] = state.particles[state.particles.length - 1];
+            state.particles.pop();
+          }
+        }
+
+        if (player.y > state.height + 30) {
+          finishGame();
+        }
+        if (wasGrounded && !player.grounded) player.slide = false;
+        state.shake = Math.max(0, state.shake - dt);
+        updatePopups(dt);
+      }
+
+      function addPopup(x, y, text, color) {
+        state.popups.push({ x, y, text, color, life: 1.05, maxLife: 1.05 });
+      }
+
+      function updatePopups(dt) {
+        for (let i = state.popups.length - 1; i >= 0; i--) {
+          const popup = state.popups[i];
+          popup.x -= state.speed * dt;
+          popup.y -= 38 * dt;
+          popup.life -= dt;
+          if (popup.life <= 0) state.popups.splice(i, 1);
+        }
+      }
+
+      function ensureAudioContext() {
+        if (state.audioContext || state.audioUnavailable) return state.audioContext;
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContextClass) {
+          state.audioUnavailable = true;
+          console.warn("Web Audio is unavailable; Rooftop Courier will remain silent.");
+          return null;
+        }
+        try {
+          state.audioContext = new AudioContextClass();
+        } catch (error) {
+          state.audioUnavailable = true;
+          console.warn("Unable to initialize Rooftop Courier audio.", error);
+          return null;
+        }
+        if (state.audioContext.state === "suspended") {
+          state.audioContext.resume().catch(error => {
+            console.warn("Unable to resume Rooftop Courier audio.", error);
+          });
+        }
+        return state.audioContext;
+      }
+
+      function playSound(effect) {
+        if (state.muted) return;
+        const audio = ensureAudioContext();
+        if (!audio) return;
+        const now = audio.currentTime;
+        const sounds = {
+          jump: { notes: [390], wave: "square", duration: 0.12, gain: 0.045, end: 620 },
+          doubleJump: { notes: [580], wave: "triangle", duration: 0.16, gain: 0.05, end: 900 },
+          slide: { notes: [260], wave: "sawtooth", duration: 0.17, gain: 0.025, end: 120 },
+          drop: { notes: [440], wave: "triangle", duration: 0.11, gain: 0.035, end: 260 },
+          delivery: { notes: [520, 660, 790], wave: "sine", duration: 0.28, gain: 0.045, end: 790 },
+          stumble: { notes: [150], wave: "sawtooth", duration: 0.2, gain: 0.04, end: 75 },
+          toggle: { notes: [720], wave: "sine", duration: 0.09, gain: 0.025, end: 520 }
+        };
+        const sound = sounds[effect];
+        if (!sound) return;
+        sound.notes.forEach((frequency, index) => {
+          const oscillator = audio.createOscillator();
+          const volume = audio.createGain();
+          const start = now + index * 0.065;
+          const end = start + sound.duration;
+          oscillator.type = sound.wave;
+          oscillator.frequency.setValueAtTime(frequency, start);
+          oscillator.frequency.exponentialRampToValueAtTime(sound.end, end);
+          volume.gain.setValueAtTime(0.0001, start);
+          volume.gain.exponentialRampToValueAtTime(sound.gain, start + 0.012);
+          volume.gain.exponentialRampToValueAtTime(0.0001, end);
+          oscillator.connect(volume);
+          volume.connect(audio.destination);
+          oscillator.start(start);
+          oscillator.stop(end + 0.015);
+        });
+      }
+
+      function toggleMute() {
+        state.muted = !state.muted;
+        if (!state.muted) playSound("toggle");
+      }
+
+      function togglePause() {
+        if (state.mode === "PLAYING") {
+          state.mode = "PAUSED";
+          keys.delete("Space");
+          keys.delete("ArrowUp");
+          keys.delete("ArrowDown");
+          keys.delete("ShiftLeft");
+          keys.delete("ShiftRight");
+          state.player.jumpHeld = false;
+          state.player.rollHeld = false;
+        } else if (state.mode === "PAUSED") {
+          state.mode = "PLAYING";
+        }
+      }
+
+      function isInside(point, rect) {
+        return point.x >= rect.x && point.x <= rect.x + rect.width &&
+          point.y >= rect.y && point.y <= rect.y + rect.height;
+      }
+
+      function handlePointer(event) {
+        event.preventDefault();
+        const bounds = canvas.getBoundingClientRect();
+        const point = {
+          x: (event.clientX - bounds.left) * state.width / bounds.width,
+          y: (event.clientY - bounds.top) * state.height / bounds.height
+        };
+        if (state.mode === "PAUSED") {
+          if (isInside(point, getPauseMuteRect())) toggleMute();
+          else togglePause();
+          return;
+        }
+        if (state.mode === "PLAYING" && isInside(point, { x: state.width - 48, y: 76, width: 48, height: 40 })) {
+          toggleMute();
+          return;
+        }
+        if (state.mode === "START") {
+          startGame();
+          if (point.x < state.width / 2) jump();
+          return;
+        }
+        if (state.mode === "GAME_OVER") {
+          restartGame();
+          return;
+        }
+        if (point.x < state.width / 2) jump();
+        else dropParcel();
+      }
+
+      function getPadGeometry(building) {
+        const width = Math.min(building.express ? 38 : 72, building.width * (building.express ? 0.16 : 0.3));
+        return {
+          x: building.x + building.width * 0.27 + (building.express ? 13 : 0),
+          y: building.top - 9,
+          width,
+          height: 11
+        };
+      }
+
+      function getObstacleGeometry(building, obstacle) {
+        return {
+          x: building.x + obstacle.x,
+          y: obstacle.type === "pipe" ? building.top - 42 : building.top - obstacle.height,
+          width: obstacle.width,
+          height: obstacle.type === "pipe" ? 9 : obstacle.height
+        };
+      }
+
+      function roundedRect(x, y, width, height, radius) {
+        const r = Math.min(radius, width / 2, height / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + width, y, x + width, y + height, r);
+        ctx.arcTo(x + width, y + height, x, y + height, r);
+        ctx.arcTo(x, y + height, x, y, r);
+        ctx.arcTo(x, y, x + width, y, r);
+        ctx.closePath();
+      }
+
+      function drawBackground() {
+        const sky = ctx.createLinearGradient(0, 0, 0, state.height);
+        sky.addColorStop(0, CONFIG.colors.skyTop);
+        sky.addColorStop(0.48, CONFIG.colors.skyMid);
+        sky.addColorStop(0.78, CONFIG.colors.skyDusk);
+        sky.addColorStop(1, CONFIG.colors.skyHorizon);
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, state.width, state.height);
+
+        const moonX = state.width * 0.79;
+        const moonY = state.height * 0.19;
+        ctx.save();
+        ctx.shadowColor = CONFIG.colors.moonGlow;
+        ctx.shadowBlur = 35;
+        ctx.fillStyle = CONFIG.colors.moon;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, Math.max(19, state.height * 0.032), 0, TAU);
+        ctx.fill();
+        ctx.restore();
+
+        for (const star of state.stars) {
+          const alpha = 0.32 + (Math.sin(state.time * 1.4 + star.phase) + 1) * 0.24;
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = CONFIG.colors.star;
+          ctx.beginPath();
+          ctx.arc(star.x, star.y, star.radius, 0, TAU);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        for (let layer = 0; layer < 2; layer++) {
+          for (let i = 0; i < state.parallax[layer].length; i++) {
+            const building = state.parallax[layer][i];
+            const baseY = state.groundY - building.height;
+            ctx.fillStyle = layer === 0
+              ? (i % 2 ? CONFIG.colors.skylineA : CONFIG.colors.skylineB)
+              : (i % 2 ? CONFIG.colors.skylineC : CONFIG.colors.skylineD);
+            ctx.fillRect(building.x, baseY, building.width, building.height + 30);
+            ctx.fillStyle = layer === 0 ? CONFIG.colors.distantWindows : CONFIG.colors.nearWindows;
+            for (let y = baseY + 12; y < state.groundY - 5; y += layer === 0 ? 18 : 24) {
+              for (let x = building.x + 8; x < building.x + building.width - 4; x += layer === 0 ? 16 : 21) {
+                if ((Math.floor(x + y) % 3) !== 0) ctx.fillRect(x, y, 4, 7);
+              }
+            }
+          }
+        }
+
+        for (const tower of state.parallax[2]) {
+          if (!tower.tank) continue;
+          const x = tower.x + tower.width * 0.55;
+          const y = state.groundY - tower.height;
+          ctx.fillStyle = CONFIG.colors.waterTower;
+          ctx.fillRect(x - 16, y + 9, 32, 5);
+          ctx.fillRect(x - 12, y, 24, 12);
+          ctx.fillRect(x - 10, y + 12, 3, 10);
+          ctx.fillRect(x + 7, y + 12, 3, 10);
+          ctx.beginPath();
+          ctx.ellipse(x, y, 12, 4, 0, 0, TAU);
+          ctx.fill();
+        }
+      }
+
+      function drawBuilding(building) {
+        const top = building.top;
+        const height = state.height + 80 - top;
+        const wall = ctx.createLinearGradient(building.x, top, building.x + building.width, top);
+        wall.addColorStop(0, CONFIG.colors.wallA);
+        wall.addColorStop(0.55, CONFIG.colors.wallB);
+        wall.addColorStop(1, CONFIG.colors.wallC);
+        ctx.fillStyle = wall;
+        ctx.fillRect(building.x, top, building.width, height);
+        ctx.fillStyle = CONFIG.colors.roof;
+        ctx.fillRect(building.x, top, building.width, 7);
+        ctx.fillStyle = CONFIG.colors.roofEdge;
+        ctx.fillRect(building.x, top, building.width, 2);
+
+        ctx.fillStyle = CONFIG.colors.buildingWindows;
+        const cols = Math.floor(building.width / 31);
+        for (let col = 0; col < cols; col++) {
+          if (!building.windows[col]) continue;
+          for (let y = top + 28; y < state.height; y += 43) {
+            ctx.fillRect(building.x + 13 + col * 31, y, 9, 15);
+          }
+        }
+
+        if (building.hasPad && !building.padDelivered) {
+          const pad = getPadGeometry(building);
+          ctx.save();
+          ctx.shadowColor = building.express ? CONFIG.colors.deliveryGold : CONFIG.colors.deliveryGreen;
+          ctx.shadowBlur = building.express ? 23 : 17;
+          ctx.fillStyle = building.express ? CONFIG.colors.deliveryGoldBright : CONFIG.colors.deliveryGreenBright;
+          roundedRect(pad.x, top - 8, pad.width, 8, 4);
+          ctx.fill();
+          ctx.restore();
+          ctx.fillStyle = building.express ? CONFIG.colors.deliveryGoldSoft : CONFIG.colors.deliveryGreenSoft;
+          ctx.fillRect(pad.x + 4, top - 3, pad.width - 8, 2);
+          if (building.express) {
+            ctx.fillStyle = CONFIG.colors.expressLabel;
+            ctx.font = "700 9px system-ui, sans-serif";
+            ctx.fillText("EXPRESS", pad.x - 3, top - 13);
+          }
+        } else if (building.padDelivered) {
+          ctx.fillStyle = CONFIG.colors.delivered;
+          const pad = getPadGeometry(building);
+          ctx.fillRect(pad.x, top - 4, pad.width, 4);
+        }
+
+        for (const obstacle of building.obstacles) drawObstacle(building, obstacle);
+        for (const prop of building.props) drawRooftopProp(building, prop);
+        for (const pigeon of building.pigeons) drawPigeon(building, pigeon);
+
+        if (building.hasCrate && !building.crateCollected) {
+          const x = building.x + building.width * 0.65;
+          const y = top - 28;
+          ctx.save();
+          ctx.shadowColor = CONFIG.colors.crateGlow;
+          ctx.shadowBlur = 12;
+          ctx.fillStyle = CONFIG.colors.crate;
+          roundedRect(x, y, 25, 25, 5);
+          ctx.fill();
+          ctx.restore();
+          ctx.strokeStyle = CONFIG.colors.crateMark;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x + 5, y + 6);
+          ctx.lineTo(x + 20, y + 19);
+          ctx.moveTo(x + 20, y + 6);
+          ctx.lineTo(x + 5, y + 19);
+          ctx.stroke();
+        }
+      }
+
+      function drawObstacle(building, obstacle) {
+        const box = getObstacleGeometry(building, obstacle);
+        const roof = building.top;
+        ctx.save();
+        if (obstacle.type === "pipe") {
+          ctx.fillStyle = CONFIG.colors.obstaclePipe;
+          ctx.fillRect(box.x, box.y, box.width, box.height);
+          ctx.fillStyle = CONFIG.colors.obstaclePipeTop;
+          ctx.fillRect(box.x, box.y, box.width, 3);
+          ctx.fillRect(box.x + 5, box.y + box.height, 4, roof - box.y - box.height);
+          ctx.fillRect(box.x + box.width - 9, box.y + box.height, 4, roof - box.y - box.height);
+        } else if (obstacle.type === "dish") {
+          ctx.strokeStyle = CONFIG.colors.obstacleDishEdge;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(box.x + box.width * 0.53, roof);
+          ctx.lineTo(box.x + box.width * 0.43, roof - obstacle.height * 0.46);
+          ctx.stroke();
+          ctx.fillStyle = CONFIG.colors.obstacleDish;
+          ctx.beginPath();
+          ctx.ellipse(box.x + box.width * 0.45, roof - obstacle.height * 0.63, box.width * 0.48, obstacle.height * 0.3, -0.3, 0, TAU);
+          ctx.fill();
+          ctx.strokeStyle = CONFIG.colors.obstacleDishLine;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(box.x + box.width * 0.45, roof - obstacle.height * 0.63, box.width * 0.48, obstacle.height * 0.3, -0.3, 0, TAU);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(box.x + box.width * 0.51, roof - obstacle.height * 0.78, 2, 0, TAU);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = obstacle.type === "ac" ? CONFIG.colors.obstacleAc : CONFIG.colors.obstacleVent;
+          roundedRect(box.x, box.y, box.width, obstacle.height, 4);
+          ctx.fill();
+          ctx.fillStyle = CONFIG.colors.obstacleHighlight;
+          ctx.fillRect(box.x + 3, box.y + 2, box.width - 6, 3);
+          ctx.strokeStyle = CONFIG.colors.obstacleLine;
+          ctx.lineWidth = 1.5;
+          for (let x = box.x + 6; x < box.x + box.width - 3; x += 5) {
+            ctx.beginPath();
+            ctx.moveTo(x, box.y + 8);
+            ctx.lineTo(x, roof - 2);
+            ctx.stroke();
+          }
+          if (obstacle.type === "ac") {
+            ctx.fillStyle = CONFIG.colors.obstacleAcBase;
+            ctx.fillRect(box.x + 4, roof - 3, box.width - 8, 3);
+          }
+        }
+        ctx.restore();
+      }
+
+      function drawRooftopProp(building, prop) {
+        const x = building.x + prop.x;
+        const roof = building.top;
+        ctx.save();
+        if (prop.type === "antenna") {
+          ctx.strokeStyle = CONFIG.colors.antenna;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(x, roof - 1);
+          ctx.lineTo(x, roof - 30);
+          ctx.moveTo(x - 9, roof - 20);
+          ctx.lineTo(x + 9, roof - 20);
+          ctx.moveTo(x - 6, roof - 27);
+          ctx.lineTo(x + 6, roof - 27);
+          ctx.stroke();
+          const blink = Math.sin(state.time * 5 + prop.x) > 0.35;
+          ctx.fillStyle = blink ? CONFIG.colors.antennaRed : CONFIG.colors.antennaDarkRed;
+          ctx.beginPath();
+          ctx.arc(x, roof - 31, 2.5, 0, TAU);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = CONFIG.colors.tank;
+          ctx.fillRect(x - 16, roof - 18, 32, 18);
+          ctx.fillRect(x - 13, roof - 24, 26, 7);
+          ctx.fillStyle = CONFIG.colors.tankTop;
+          ctx.beginPath();
+          ctx.ellipse(x, roof - 24, 13, 4, 0, 0, TAU);
+          ctx.fill();
+          ctx.fillRect(x - 12, roof - 25, 24, 8);
+        }
+        ctx.restore();
+      }
+
+      function drawPigeon(building, pigeon) {
+        const roof = building.top;
+        const x = building.x + pigeon.x + (pigeon.scattered ? pigeon.direction * (1.2 - pigeon.fly) * 55 : 0);
+        const y = roof - 3 - (pigeon.scattered ? Math.sin(state.time * 23) * 7 * pigeon.fly + pigeon.fly * 20 : 0);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.fillStyle = CONFIG.colors.pigeon;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 7, 3, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = CONFIG.colors.pigeonHead;
+        ctx.beginPath();
+        ctx.arc(5, -2, 2.2, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = CONFIG.colors.pigeonWing;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        const flap = pigeon.scattered ? Math.sin(state.time * 28) * 4 : -1;
+        ctx.moveTo(-2, 0);
+        ctx.quadraticCurveTo(-5, flap - 4, -8, flap);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawParcel(parcel) {
+        ctx.save();
+        ctx.translate(parcel.x + parcel.size / 2, parcel.y + parcel.size / 2);
+        ctx.rotate(parcel.rotation);
+        ctx.shadowColor = CONFIG.colors.shadow;
+        ctx.shadowBlur = 7;
+        ctx.fillStyle = CONFIG.colors.parcel;
+        roundedRect(-parcel.size / 2, -parcel.size / 2, parcel.size, parcel.size, 3);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = CONFIG.colors.parcelLine;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-parcel.size / 2, 0);
+        ctx.lineTo(parcel.size / 2, 0);
+        ctx.moveTo(0, -parcel.size / 2);
+        ctx.lineTo(0, parcel.size / 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawParticle(particle) {
+        ctx.save();
+        ctx.globalAlpha = clamp(particle.life / particle.maxLife, 0, 1);
+        ctx.fillStyle = particle.color;
+        ctx.translate(particle.x, particle.y);
+        ctx.rotate((1 - particle.life / particle.maxLife) * 2);
+        ctx.fillRect(-particle.size / 2, -particle.size / 2, particle.size, particle.size);
+        ctx.restore();
+      }
+
+      function drawPlayer() {
+        const player = state.player;
+        const cargoBob = clamp(-player.vy / 500, -2, 4);
+        const bodyY = player.y + (player.grounded ? player.bob : 0);
+        ctx.save();
+        if (player.invulnerable > 0 && Math.floor(state.time * 24) % 2 === 0) {
+          ctx.globalAlpha = 0.38;
+        }
+        ctx.translate(player.x + PLAYER_WIDTH / 2, bodyY + PLAYER_HEIGHT);
+        ctx.scale(player.squashX, player.squashY);
+        if (player.rollTimer > 0 && !player.slide) ctx.rotate(Math.sin(state.time * 25) * 0.18);
+
+        const stride = Math.sin(player.animation) * 6;
+        const tucking = !player.grounded;
+        const sliding = player.slide;
+        const stumble = player.stumble > 0;
+
+        ctx.fillStyle = CONFIG.colors.runnerBag;
+        roundedRect(-15, sliding ? -21 : -38, 14, sliding ? 13 : 25, 5);
+        ctx.fill();
+        ctx.fillStyle = CONFIG.colors.runnerBagTrim;
+        roundedRect(-12, sliding ? -19 : -35, 8, 5, 2);
+        ctx.fill();
+        for (let i = 0; i < player.cargo; i++) {
+          const boxY = (sliding ? -31 : -40) - i * 10 + cargoBob;
+          ctx.fillStyle = i % 2 ? CONFIG.colors.runnerPackageA : CONFIG.colors.runnerPackageB;
+          roundedRect(-19 + i * 1.5, boxY, 14, 11, 2);
+          ctx.fill();
+          ctx.strokeStyle = CONFIG.colors.runnerPackageLine;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(-12 + i * 1.5, boxY);
+          ctx.lineTo(-12 + i * 1.5, boxY + 11);
+          ctx.stroke();
+        }
+
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = CONFIG.colors.runnerOutline;
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        if (sliding) {
+          ctx.moveTo(-2, -9);
+          ctx.lineTo(9, -5);
+          ctx.moveTo(-4, -8);
+          ctx.lineTo(7, -1);
+        } else if (tucking) {
+          ctx.moveTo(-3, -12);
+          ctx.lineTo(-10, -5);
+          ctx.lineTo(-5, -2);
+          ctx.moveTo(6, -12);
+          ctx.lineTo(13, -7);
+          ctx.lineTo(7, -3);
+        } else {
+          ctx.moveTo(-3, -12);
+          ctx.lineTo(-5 + stride, -1);
+          ctx.moveTo(6, -12);
+          ctx.lineTo(8 - stride, -1);
+        }
+        ctx.stroke();
+
+        ctx.fillStyle = stumble ? CONFIG.colors.runnerStumble : CONFIG.colors.runnerClothes;
+        if (sliding) {
+          roundedRect(-4, -23, 25, 13, 7);
+          ctx.fill();
+          ctx.fillStyle = CONFIG.colors.runnerSkin;
+          ctx.beginPath();
+          ctx.arc(16, -24, 8, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = CONFIG.colors.runnerEye;
+          ctx.beginPath();
+          ctx.arc(19, -25, 1.3, 0, TAU);
+          ctx.fill();
+        } else {
+          roundedRect(-4, -34, 20, 23, 7);
+          ctx.fill();
+          ctx.strokeStyle = CONFIG.colors.runnerClothes;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(-2, -29);
+          ctx.lineTo(stumble ? -13 : -8, -20 + (tucking ? -3 : 0));
+          ctx.moveTo(12, -29);
+          ctx.lineTo(stumble ? 20 : 15, -20 + (tucking ? 2 : 0));
+          ctx.stroke();
+          ctx.fillStyle = CONFIG.colors.runnerSkin;
+          ctx.beginPath();
+          ctx.arc(6, -42, 9, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = CONFIG.colors.runnerEye;
+          ctx.beginPath();
+          ctx.arc(9, -43, 1.4, 0, TAU);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawHud() {
+        const panelWidth = Math.min(250, Math.max(168, state.width * 0.54));
+        ctx.save();
+        ctx.fillStyle = CONFIG.colors.panel;
+        roundedRect(14, 14, panelWidth, 110, 14);
+        ctx.fill();
+        ctx.fillStyle = CONFIG.colors.textLight;
+        ctx.font = "700 16px system-ui, sans-serif";
+        ctx.fillText(`SCORE  ${Math.floor(state.score)}`, 28, 37);
+        ctx.font = "600 12px system-ui, sans-serif";
+        ctx.fillStyle = CONFIG.colors.textMuted;
+        ctx.fillText(`HIGH SCORE  ${Math.max(state.records.bestScore, Math.floor(state.score))}`, 28, 59);
+        ctx.fillText(`DIST  ${Math.floor(state.distance / CONFIG.scoring.metersPerWorldUnit)} m`, 28, 81);
+        const comboMultiplier = Math.max(1, Math.min(state.combo, 3));
+        ctx.fillStyle = state.combo ? CONFIG.colors.mint : CONFIG.colors.hudComboIdle;
+        const fullCargo = state.player.cargo === PACKAGE_LIMIT;
+        ctx.fillText(`MULTI  x${comboMultiplier}${fullCargo ? "  ·  DIST x2" : ""}`, 28, 103);
+
+        const cargoX = Math.max(panelWidth + 26, state.width - 124);
+        ctx.fillStyle = CONFIG.colors.panel;
+        roundedRect(cargoX, 14, Math.min(110, state.width - cargoX - 14), 58, 14);
+        ctx.fill();
+        ctx.fillStyle = CONFIG.colors.textMuted;
+        ctx.font = "600 11px system-ui, sans-serif";
+        ctx.fillText("CARGO", cargoX + 10, 34);
+        for (let i = 0; i < PACKAGE_LIMIT; i++) {
+          const iconX = cargoX + 10 + i * 25;
+          ctx.fillStyle = i < state.player.cargo ? CONFIG.colors.cargo : CONFIG.colors.cargoEmpty;
+          roundedRect(iconX, 43, 18, 16, 3);
+          ctx.fill();
+          if (i < state.player.cargo) {
+            ctx.strokeStyle = CONFIG.colors.parcelLine;
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(iconX + 9, 44);
+            ctx.lineTo(iconX + 9, 58);
+            ctx.stroke();
+          }
+        }
+        const muteRect = { x: state.width - 42, y: 82, width: 28, height: 28 };
+        ctx.fillStyle = CONFIG.colors.panel;
+        roundedRect(muteRect.x, muteRect.y, muteRect.width, muteRect.height, 8);
+        ctx.fill();
+        drawSpeaker(muteRect.x + 7, muteRect.y + 8, 14, state.muted);
+        ctx.fillStyle = CONFIG.colors.textMuted;
+        ctx.font = "600 10px system-ui, sans-serif";
+        ctx.fillText(`${Math.round(state.speed)} px/s`, cargoX + 2, 91);
+        ctx.restore();
+      }
+
+      function drawOverlay(title, lines, prompt) {
+        ctx.fillStyle = CONFIG.colors.overlay;
+        ctx.fillRect(0, 0, state.width, state.height);
+        const cardWidth = Math.min(510, state.width - 36);
+        const cardHeight = lines.length > 4 ? 330 : lines.length > 3 ? 300 : lines.length > 2 ? 270 : 220;
+        const x = (state.width - cardWidth) / 2;
+        const y = (state.height - cardHeight) / 2;
+        ctx.fillStyle = CONFIG.colors.panelSolid;
+        roundedRect(x, y, cardWidth, cardHeight, 22);
+        ctx.fill();
+        ctx.strokeStyle = CONFIG.colors.panelBorder;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.fillStyle = CONFIG.colors.textBright;
+        ctx.font = `800 ${Math.min(38, state.width * 0.085)}px system-ui, sans-serif`;
+        ctx.fillText(title, state.width / 2, y + 58);
+        ctx.fillStyle = CONFIG.colors.textBody;
+        ctx.font = "500 15px system-ui, sans-serif";
+        lines.forEach((line, index) => ctx.fillText(line, state.width / 2, y + 101 + index * 25));
+        ctx.fillStyle = CONFIG.colors.mint;
+        ctx.font = "700 14px system-ui, sans-serif";
+        ctx.fillText(prompt, state.width / 2, y + cardHeight - 28);
+        ctx.textAlign = "left";
+      }
+
+      function getPauseMuteRect() {
+        return {
+          x: state.width / 2 - 120,
+          y: state.height / 2 + 38,
+          width: 240,
+          height: 42
+        };
+      }
+
+      function drawSpeaker(x, y, size, muted) {
+        ctx.save();
+        ctx.strokeStyle = CONFIG.colors.textLight;
+        ctx.fillStyle = CONFIG.colors.textLight;
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(x, y + size * 0.34);
+        ctx.lineTo(x + size * 0.26, y + size * 0.34);
+        ctx.lineTo(x + size * 0.53, y + size * 0.12);
+        ctx.lineTo(x + size * 0.53, y + size * 0.88);
+        ctx.lineTo(x + size * 0.26, y + size * 0.66);
+        ctx.lineTo(x, y + size * 0.66);
+        ctx.closePath();
+        ctx.fill();
+        if (muted) {
+          ctx.beginPath();
+          ctx.moveTo(x + size * 0.68, y + size * 0.32);
+          ctx.lineTo(x + size, y + size * 0.68);
+          ctx.moveTo(x + size, y + size * 0.32);
+          ctx.lineTo(x + size * 0.68, y + size * 0.68);
+          ctx.stroke();
+        } else {
+          ctx.beginPath();
+          ctx.arc(x + size * 0.46, y + size / 2, size * 0.34, -0.75, 0.75);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function drawPauseOverlay() {
+        ctx.fillStyle = CONFIG.colors.overlay;
+        ctx.fillRect(0, 0, state.width, state.height);
+        const cardWidth = Math.min(430, state.width - 36);
+        const cardHeight = 282;
+        const x = (state.width - cardWidth) / 2;
+        const y = (state.height - cardHeight) / 2;
+        ctx.fillStyle = CONFIG.colors.panelSolid;
+        roundedRect(x, y, cardWidth, cardHeight, 22);
+        ctx.fill();
+        ctx.strokeStyle = CONFIG.colors.panelBorder;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.fillStyle = CONFIG.colors.textBright;
+        ctx.font = "800 34px system-ui, sans-serif";
+        ctx.fillText("PAUSED", state.width / 2, y + 54);
+        ctx.fillStyle = CONFIG.colors.textBody;
+        ctx.font = "500 14px system-ui, sans-serif";
+        ctx.fillText("Space / ↑ jump · press again for double jump", state.width / 2, y + 91);
+        ctx.fillText("Shift / ↓ slide · E / ↓ toss while airborne", state.width / 2, y + 116);
+        ctx.fillText("Tap left/right to jump/toss · M toggles sound", state.width / 2, y + 141);
+        ctx.fillText("Tap outside this panel or press P / Esc to resume", state.width / 2, y + 163);
+        const button = getPauseMuteRect();
+        ctx.fillStyle = CONFIG.colors.panel;
+        roundedRect(button.x, button.y, button.width, button.height, 10);
+        ctx.fill();
+        drawSpeaker(button.x + 14, button.y + 12, 18, state.muted);
+        ctx.fillStyle = CONFIG.colors.textLight;
+        ctx.textAlign = "left";
+        ctx.font = "600 13px system-ui, sans-serif";
+        ctx.fillText(state.muted ? "SOUND OFF · CLICK TO ENABLE" : "SOUND ON · CLICK TO MUTE", button.x + 47, button.y + 26);
+        ctx.textAlign = "center";
+        ctx.fillStyle = CONFIG.colors.mint;
+        ctx.font = "700 13px system-ui, sans-serif";
+        ctx.fillText("PRESS ESC OR P TO RESUME", state.width / 2, y + cardHeight - 22);
+        ctx.textAlign = "left";
+      }
+
+      function drawWorldPopups() {
+        for (const popup of state.popups) {
+          ctx.save();
+          ctx.globalAlpha = clamp(popup.life / popup.maxLife, 0, 1);
+          ctx.textAlign = "center";
+          ctx.font = "800 14px system-ui, sans-serif";
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = CONFIG.colors.popupOutline;
+          ctx.strokeText(popup.text, popup.x, popup.y);
+          ctx.fillStyle = popup.color;
+          ctx.fillText(popup.text, popup.x, popup.y);
+          ctx.restore();
+        }
+      }
+
+      function drawWind() {
+        if (state.speed < CONFIG.physics.windSpeedThreshold) return;
+        const intensity = (state.speed - CONFIG.physics.windSpeedThreshold) / (MAX_SPEED - CONFIG.physics.windSpeedThreshold);
+        ctx.save();
+        ctx.strokeStyle = `rgba(${CONFIG.colors.windRgb}, ${0.08 + intensity * 0.18})`;
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 18; i++) {
+          const length = 12 + intensity * 48 + (i % 4) * 7;
+          const x = (i * 97 + state.time * state.speed * 1.7) % (state.width + length) - length;
+          const y = i % 2 === 0
+            ? 5 + (i * 19) % Math.max(30, state.height * 0.16)
+            : state.height - 5 - (i * 17) % Math.max(30, state.height * 0.16);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + length, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      function render() {
+        ctx.save();
+        if (state.shake > 0) {
+          ctx.translate(
+            (random(-2, 2) + state.shakeDirection * 2) * state.shake * 8,
+            random(-3, 3) * state.shake * 5
+          );
+        }
+        drawBackground();
+        for (const building of state.buildings) drawBuilding(building);
+        for (const parcel of state.packages) drawParcel(parcel);
+        for (const particle of state.particles) drawParticle(particle);
+        drawWorldPopups();
+        drawWind();
+        drawPlayer();
+        drawHud();
+        ctx.restore();
+
+        if (state.mode === "START") {
+          drawOverlay("ROOFTOP COURIER", [
+            "Run the skyline, toss parcels onto glowing pads.",
+            "Space / ↑ jump again in air for a double jump",
+            "Hold Shift / ↓ to slide · E tosses cargo",
+            "Tap left to jump · right to toss",
+            "P pauses · M toggles sound"
+          ], "PRESS SPACE OR CLICK TO START");
+        } else if (state.mode === "GAME_OVER") {
+          drawOverlay("ROUTE ENDED", [
+            `Score ${Math.floor(state.score)} · Best ${state.records.bestScore} · Deliveries ${state.deliveries}`,
+            `Longest route ${state.records.longestDistance} m · Total deliveries ${state.records.totalDeliveries}`,
+            "The rooftops are still waiting."
+          ], "PRESS R OR CLICK TO RUN AGAIN");
+        } else if (state.mode === "PAUSED") {
+          drawPauseOverlay();
+        }
+      }
+
+      function frame(timestamp) {
+        if (!state.previousTime) state.previousTime = timestamp;
+        const frameDelta = Math.min((timestamp - state.previousTime) / 1000, CONFIG.physics.maxFrameDelta);
+        state.previousTime = timestamp;
+        state.accumulator += frameDelta;
+        while (state.accumulator >= FIXED_STEP) {
+          update(FIXED_STEP);
+          state.accumulator -= FIXED_STEP;
+        }
+        render();
+        requestAnimationFrame(frame);
+      }
+
+      window.addEventListener("keydown", event => {
+        const code = event.code;
+        if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(code)) {
+          event.preventDefault();
+        }
+        if (keys.has(code)) return;
+        keys.add(code);
+        if (code === "KeyM") {
+          toggleMute();
+          return;
+        }
+        if (code === "KeyP" || code === "Escape") {
+          togglePause();
+          return;
+        }
+
+        if (state.mode === "START") {
+          startGame();
+          if (code === "Space" || code === "ArrowUp") jump();
+          return;
+        }
+        if (state.mode === "GAME_OVER") {
+          if (code === "KeyR") restartGame();
+          return;
+        }
+        if (state.mode !== "PLAYING") return;
+        if (code === "Space" || code === "ArrowUp") jump();
+        if (code === "ArrowDown" && !state.player.grounded) dropParcel();
+        if (code === "KeyE") dropParcel();
+        if (code === "ShiftLeft" || code === "ShiftRight") {
+          state.player.rollHeld = true;
+          state.player.rollTimer = 0.1;
+        }
+      });
+
+      window.addEventListener("keyup", event => {
+        keys.delete(event.code);
+        if (state.mode !== "PAUSED" && (event.code === "Space" || event.code === "ArrowUp") && state.player) {
+          if (state.player.vy < 0) state.player.vy *= 0.48;
+          state.player.jumpHeld = false;
+        }
+        if ((event.code === "ShiftLeft" || event.code === "ShiftRight") && state.player) {
+          state.player.rollHeld = false;
+        }
+      });
+
+      canvas.addEventListener("pointerdown", handlePointer);
+
+      window.addEventListener("blur", () => {
+        keys.clear();
+        if (state.player) {
+          state.player.jumpHeld = false;
+          state.player.rollHeld = false;
+        }
+      });
+      window.addEventListener("resize", resize);
+
+      resize();
+      resetGame();
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
